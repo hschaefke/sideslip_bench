@@ -11,6 +11,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 import pandas as pd
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sideslip_bench import data  # noqa: E402
@@ -57,17 +58,38 @@ def test_synthetic():
             pass
 
 
-def test_real_split():
+def test_prepare_is_atomic(tmp_path, monkeypatch):
+    """A build that is interrupted or differs from the manifest leaves no split behind that a later call would accept."""
+    make_csvs(tmp_path / "raw_csv", [300, 200, 250, 250, 100, 200, 200])
+    monkeypatch.setattr(data, "download", lambda raw: None)
+    splits = lambda: [p.name for s in data.SPLITS for p in (tmp_path / s).glob("*.h5")]  # noqa: E731
+    save = data.to_h5_1d
+
+    def interrupted(df, path):
+        if "recording_4" in path.name:
+            raise KeyboardInterrupt
+        save(df, path)
+
+    monkeypatch.setattr(data, "to_h5_1d", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        data.load("train", root=tmp_path)
+    assert splits() == []
+    monkeypatch.setattr(data, "to_h5_1d", save)
+    for _ in range(2):  # synthetic data differ from the frozen split
+        with pytest.raises(RuntimeError, match="differs from"):
+            data.load("test", root=tmp_path)
+        assert splits() == []
+    monkeypatch.setattr(data, "check", lambda root: ([], [], 1500))
+    assert len(data.load("train", root=tmp_path)) == 5
+    assert len(splits()) == 9 and not (tmp_path / ".building").exists()
+
+
+def test_real_split(real_data):
     """The built split matches the frozen manifest (skipped when data/revsted has not been built)."""
-    if not any((data.DATA_DIR / "test").glob("*.h5")):
-        print("skip test_real_split: no data/revsted (run ssb.load once)")
-        return
     drift, _, n = data.check()
     assert drift == [] and n == 938_324, drift
     assert sum(len(r) for r in data.load("test").values()) == 187_666
 
 
 if __name__ == "__main__":
-    test_synthetic()
-    test_real_split()
-    print("ok")
+    raise SystemExit(pytest.main([__file__, "-q", "-rs"]))

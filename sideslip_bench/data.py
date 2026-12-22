@@ -10,6 +10,7 @@ against ``results/split_manifest.json``. Later calls only read the HDF5 files.
 """
 import hashlib
 import json
+import shutil
 from datetime import datetime
 from pathlib import Path
 
@@ -159,10 +160,10 @@ def to_h5_1d(df: pd.DataFrame, out_h5: Path) -> None:
                 h5.create_dataset(col, data=arr, shape=(arr.shape[0],), dtype=dt)
 
 
-def build(root: str | Path = DATA_DIR) -> dict[str, list[tuple[str, int]]]:
-    """Rebuild ``root/{train,valid,test}/*.h5`` from ``root/raw_csv``; returns ``{split: [(file, rows)]}``."""
+def build(root: str | Path = DATA_DIR, raw_dir: str | Path | None = None) -> dict[str, list[tuple[str, int]]]:
+    """Rebuild ``root/{train,valid,test}/*.h5`` from ``raw_dir`` (default ``root/raw_csv``); returns ``{split: [(file, rows)]}``."""
     root = Path(root)
-    raw_dir = root / "raw_csv"
+    raw_dir = Path(raw_dir or root / "raw_csv")
     for split_name in SPLIT_RATIOS:
         (root / split_name).mkdir(parents=True, exist_ok=True)
 
@@ -345,10 +346,16 @@ def prepare(root: str | Path = DATA_DIR, splits=SPLITS, force: bool = False) -> 
     if not force and all(any((root / s).glob("*.h5")) for s in splits):
         return root
     download(root / "raw_csv")
-    build(root)
-    drift, _, n = check(root)
+    tmp = root / ".building"  # an interrupted or failed build never looks complete
+    shutil.rmtree(tmp, ignore_errors=True)
+    build(tmp, root / "raw_csv")
+    drift, _, n = check(tmp)
     if drift:
-        raise RuntimeError(f"rebuilt split under {root} differs from {MANIFEST.name}:\n  " + "\n  ".join(drift))
+        raise RuntimeError(f"rebuilt split in {tmp} differs from {MANIFEST.name}:\n  " + "\n  ".join(drift))
+    for f in sorted(tmp.glob("*/*.h5")):
+        (root / f.parent.name).mkdir(exist_ok=True)
+        f.replace(root / f.parent.name / f.name)
+    shutil.rmtree(tmp)
     print(f"[data] {n:,} samples written to {root} and verified against {MANIFEST.name}")
     return root
 
