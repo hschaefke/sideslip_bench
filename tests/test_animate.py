@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("animate", ROOT / "scripts" / "animate.py")
@@ -55,11 +56,8 @@ def test_conventions_check():
         raise AssertionError("wrong convention not caught")
 
 
-def test_real_window():
+def test_real_window(real_data):
     """Conventions hold on the real recording (asserted in animate.load); one --no-map still of the default window."""
-    if not any((animate.DATA_DIR / "test").glob("*.h5")):
-        print("skip test_real_window: no data/revsted (run ssb.load once)")
-        return
     with tempfile.TemporaryDirectory() as d:
         png = Path(d) / "frame.png"
         animate.main(["--no-map", "--out", str(png)])
@@ -67,7 +65,4 @@ def test_real_window():
 
 
 if __name__ == "__main__":
-    test_scene()
-    test_conventions_check()
-    test_real_window()
-    print("ok")
+    raise SystemExit(pytest.main([__file__, "-q", "-rs"]))

@@ -14,7 +14,6 @@ RMSE after its last epoch; retrain it with ``scripts/train.py``. The test split 
 """
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -25,6 +24,7 @@ from ray import tune  # noqa: E402
 from ray.tune.schedulers import ASHAScheduler  # noqa: E402
 from tsfast.tune import report_metrics  # noqa: E402
 
+from sideslip_bench import cli  # noqa: E402
 from sideslip_bench.data import DATA_DIR, prepare  # noqa: E402
 from sideslip_bench.learner import build_learner  # noqa: E402
 
@@ -77,6 +77,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
-    sys.stdout.flush()
-    os._exit(0)  # tsfast and Ray keep threads alive that block a normal exit; everything is written
+    cli.run(main)

@@ -1,6 +1,6 @@
 """Bird's-eye animation of a sideslip angle estimator on a ReV-StED test recording (the README GIF).
 
-    uv run --extra anim python scripts/animate.py      # docs/birdseye.gif: GRU + symmetry, Fig. 2 window, 32-40 s
+    uv run --extra anim python scripts/animate.py      # runs/birdseye.gif: GRU + symmetry, Fig. 2 window, 32-40 s
     uv run --extra anim python scripts/animate.py --preds my_estimator/test --label "my UKF" --out runs/my_ukf.gif
     uv run python scripts/animate.py --no-map --start 38.26 --out runs/frame.png   # one still, no map
 
@@ -40,8 +40,11 @@ from sideslip_bench.data import DATA_DIR, prepare  # noqa: E402
 from sideslip_bench.inputs import TARGET  # noqa: E402
 from sideslip_bench.metrics import read_preds  # noqa: E402
 from sideslip_bench.observers import FIXED  # noqa: E402
-from sideslip_bench.report import C_MUT, FS, WIN_B_S, pick_window  # noqa: E402  (selects the Agg backend)
+from sideslip_bench.report import C_MUT, FS, WIN_B_S, pick_window  # noqa: E402
 
+import matplotlib  # noqa: E402
+
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.animation import PillowWriter  # noqa: E402
 from matplotlib.collections import LineCollection  # noqa: E402
@@ -196,7 +199,7 @@ def wrap(a):
 
 def project(lat, lon, lat_c, lon_c):
     """WGS84 degrees -> local metres (x East, y North) around (lat_c, lon_c)."""
-    # ponytail: equirectangular, exact to well below a pixel over the test site; a real projection if ever km-scale
+    # equirectangular: exact to well below a pixel over the test site
     return (R_EARTH * np.deg2rad(lon - lon_c) * np.cos(np.deg2rad(lat_c)), R_EARTH * np.deg2rad(lat - lat_c))
 
 
@@ -477,8 +480,8 @@ def main(argv=None) -> None:
     ap.add_argument("--tile-cache", type=Path, default=ROOT / "data/osm_tiles", help="map tile cache (data/osm_tiles)")
     ap.add_argument("--user-agent", default=USER_AGENT, help=f"User-Agent of the tile requests ({USER_AGENT})")
     ap.add_argument("--data", type=Path, default=DATA_DIR, help="dataset root (data/revsted)")
-    ap.add_argument("--out", type=Path, default=ROOT / "docs/birdseye.gif",
-                    help=".gif: the animation (default: docs/birdseye.gif); .png: a still of the first frame")
+    ap.add_argument("--out", type=Path, default=ROOT / "runs/birdseye.gif",
+                    help=".gif: the animation (default: runs/birdseye.gif); .png: a still of the first frame")
     a = ap.parse_args(argv)
 
     test_dir = prepare(a.data, ("test",)) / "test"
