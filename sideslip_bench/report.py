@@ -1,28 +1,32 @@
-"""Standard report figure of ``evaluation.evaluate``: error per speed range, beta in a window, error over time.
+"""Standard report of ``evaluation.evaluate``, two pages.
 
-(i) Per speed range, a bar for the MAE, a tick for the P95 and a dot for the maximum error, the
+Page 1: error per speed range, beta in a window, error over time. (i) Per speed range, a bar for the MAE, a tick for the P95 and a dot for the maximum error, the
 estimator under test next to the median of the shipped networks (whisker = their range over the
 architectures) and the MAE of the two observers (open markers). (ii) Beta in the 60 s test window
 at v_x >= 10 km/h with the most corners, chosen from the inputs only (the same window for every
 estimator), against the reference, the networks' range and the observers, with the speed below.
 (i) and (ii) are the paper's Fig. 2. (iii) The 30 s rolling RMS error over the test timeline
-against the networks' range and the observers, with the speed below. Plain matplotlib, so the
-release does not depend on a LaTeX installation.
+against the networks' range and the observers, with the speed below.
+
+Page 2: where the error comes from, at v_x >= 5 km/h. (iv) Share of samples whose absolute error
+exceeds a threshold. (v) RMSE and (vi) share of the summed squared error per range of speed and
+of the absolute reference beta. Plain matplotlib, so the release does not depend on a LaTeX
+installation.
 """
 import warnings
 from pathlib import Path
 
 import h5py
-import matplotlib
+import matplotlib.lines as mlines
+import matplotlib.patches as mpatches
+import numpy as np
+from matplotlib.backends.backend_pdf import PdfPages
+from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.figure import Figure  # not pyplot: the caller's backend stays as it is
+from matplotlib.ticker import NullFormatter
 
-matplotlib.use("Agg")
-import matplotlib.lines as mlines  # noqa: E402
-import matplotlib.patches as mpatches  # noqa: E402
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-
-from .evaluation import SPEED_BINS, speed_bins  # noqa: E402
-from .inputs import GATE_KMH, SKIP_N, SPEED_CHANNEL, TARGET  # noqa: E402
+from .evaluation import SPEED_BINS, speed_bins
+from .inputs import GATE_KMH, SKIP_N, SPEED_CHANNEL, TARGET
 
 FS = 50.0             # sample rate in Hz
 WIN_S = 30.0          # rolling RMS window
@@ -30,6 +34,9 @@ DEC = 25              # timeline decimation for plotting (50 Hz -> 2 Hz)
 GAP_MIN = 0.6         # gap between recordings on the timeline, min
 C_MUT, C_BASE, C_OBS, SHADE = "#e37222", "#bdbdbd", "#3d3d3d", "#efefef"
 OBS_STYLE = {"kf": ("s", "--"), "ekf": ("D", ":")}  # marker, line style per observer
+BETA_BINS = (0.0, 0.5, 1.0, 2.0, 4.0, 8.0, np.inf)  # deg, page 2
+CELL_MIN_N = 50       # samples; cells of page 2 with fewer stay blank
+CMAP = LinearSegmentedColormap.from_list("report", ["#fff6ee", C_MUT, "#7a3508"])
 WIN_B_S, V_MIN_KMH, AY_THR, CORNER_S = 60.0, 10.0, 2.0, 1.0  # window (ii): length, min speed, corner rule
 
 
@@ -79,14 +86,27 @@ def _bin_table(runs: list[dict], key: str) -> np.ndarray:
 def draw_report(name: str, per_rec: dict, base: dict, res: dict, out: Path, split_dir: str | Path) -> dict:
     with warnings.catch_warnings():  # all-NaN rolling windows at standstill are expected
         warnings.simplefilter("ignore", RuntimeWarning)
-        return _draw(name, per_rec, base, res, out, split_dir)
+        pages = [_draw(name, per_rec, base, res, split_dir), _draw_errors(name, per_rec, base, split_dir)]
+    paths = {"report_pdf": str(out / "report.pdf"), "report_png": str(out / "report.png"),
+             "report_errors_png": str(out / "report_errors.png")}
+    with PdfPages(paths["report_pdf"]) as pdf:
+        for fig in pages:
+            pdf.savefig(fig)
+    for fig, k in zip(pages, ("report_png", "report_errors_png")):
+        fig.savefig(paths[k], dpi=200)
+    return paths
+
+
+def _split_name(split_dir: str | Path) -> str:
+    s = Path(split_dir).name
+    return {"train": "training", "valid": "validation"}.get(s, s)
 
 
 def _window(ax, axv, per_rec: dict, nets: list, obs: dict, split_dir: str | Path) -> None:
     """Panel (ii): beta in the window of ``pick_window``; predictions = error + reference."""
     win = pick_window(split_dir)
     if win is None:
-        ax.text(0.5, 0.5, f"no {WIN_B_S:.0f} s window at v_x ≥ {V_MIN_KMH:g} km/h in the test split",
+        ax.text(0.5, 0.5, f"no {WIN_B_S:.0f} s window at v_x ≥ {V_MIN_KMH:g} km/h in the {_split_name(split_dir)} split",
                 transform=ax.transAxes, ha="center", va="center", fontsize=8)
         ax.set_title("(ii) Sideslip angle", fontsize=9, loc="left")
         return
@@ -115,7 +135,7 @@ def _window(ax, axv, per_rec: dict, nets: list, obs: dict, split_dir: str | Path
     axv.set_xlim(t[0], t[-1])
     ax.set_ylabel("beta in deg", fontsize=8)
     axv.set_ylabel("v_x in\nkm/h", fontsize=8)
-    axv.set_xlabel(f"time in {rec.removesuffix('.h5').replace('ReVSTED_recording_', 'test recording ')} in s", fontsize=8)
+    axv.set_xlabel(f"time in {rec.removesuffix('.h5').replace('ReVSTED_recording_', f'{_split_name(split_dir)} recording ')} in s", fontsize=8)
     ax.tick_params(labelbottom=False, labelsize=7)
     axv.tick_params(labelsize=7)
     for a in (ax, axv):
@@ -124,14 +144,106 @@ def _window(ax, axv, per_rec: dict, nets: list, obs: dict, split_dir: str | Path
                  fontsize=9, loc="left")
 
 
-def _draw(name: str, per_rec: dict, base: dict, res: dict, out: Path, split_dir: str | Path) -> dict:
-    nets = [d["errors"] for d in base.values() if d["family"] == "network"]
-    obs = {b: d for b, d in base.items() if d["family"] == "observer" and b in OBS_STYLE}
-    labels = [f"{lo:g}–{hi:g}" if np.isfinite(hi) else f"≥{lo:g}" for lo, hi in zip(SPEED_BINS[:-1], SPEED_BINS[1:])]
+def _labels(bins) -> list[str]:
+    return [f"{lo:g}–{hi:g}" if np.isfinite(hi) else f"≥{lo:g}" for lo, hi in zip(bins[:-1], bins[1:])]
+
+
+def _families(base: dict) -> tuple[list, dict]:
+    """Error arrays of the shipped networks, and the observers with a drawing style."""
+    return ([d["errors"] for d in base.values() if d["family"] == "network"],
+            {b: d for b, d in base.items() if d["family"] == "observer" and b in OBS_STYLE})
+
+
+def exceedance(err: np.ndarray, thresholds: np.ndarray) -> np.ndarray:
+    """Share of samples with ``|err|`` above each threshold; NaN where there is none (log axis)."""
+    s = 1.0 - np.searchsorted(np.sort(np.abs(err)), thresholds, "right") / err.size
+    return np.where(s > 0, s, np.nan)
+
+
+def error_map(err: np.ndarray, v: np.ndarray, ref: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """RMSE, share of the summed squared error and share of samples, ``BETA_BINS x SPEED_BINS[1:]`` (gated samples)."""
+    edges = [np.r_[b[:-1], 1e9] for b in (np.asarray(BETA_BINS), np.asarray(SPEED_BINS[1:]))]
+    n = np.histogram2d(np.abs(ref), v, bins=edges)[0]
+    sse = np.histogram2d(np.abs(ref), v, bins=edges, weights=err.astype(np.float64) ** 2)[0]
+    n = np.where(n >= CELL_MIN_N, n, np.nan)
+    return np.sqrt(sse / n), np.where(np.isfinite(n), sse, np.nan) / np.sum(err.astype(np.float64) ** 2), n / err.size
+
+
+def _draw_errors(name: str, per_rec: dict, base: dict, split_dir: str | Path) -> Figure:
+    """Page 2: error exceedance, and RMSE and squared error over speed and reference beta."""
+    split = _split_name(split_dir)
+    nets, obs = _families(base)
+    fig = Figure(figsize=(10.0, 3.9))
+    v = np.concatenate([x[1] for x in per_rec.values()])
+    m = v >= GATE_KMH
+    if not m.any():
+        fig.text(0.5, 0.5, f"no sample at v_x ≥ {GATE_KMH:g} km/h in the {split} split", ha="center", fontsize=9)
+        return fig
+    gated = lambda r: np.concatenate([r[k][0] for k in per_rec])[m]  # noqa: E731
+    ref = []
+    for rec in per_rec:
+        with h5py.File(Path(split_dir) / rec, "r") as h:
+            ref.append(np.asarray(h[TARGET], dtype=np.float32)[SKIP_N:])
+    e, v, ref = gated(per_rec), v[m], np.concatenate(ref)[m]
+
+    # (iv) exceedance
+    ax = fig.add_axes((0.065, 0.13, 0.285, 0.67))
+    x = np.logspace(np.log10(0.05), 1, 400)
+    if nets:
+        c = np.nan_to_num(np.stack([exceedance(gated(r), x) for r in nets]), nan=1e-12)
+        ax.fill_between(x, c.min(0), c.max(0), color=C_BASE, lw=0, zorder=1)
+    for b, d in obs.items():
+        ax.plot(x, exceedance(gated(d["errors"]), x), color=C_OBS, lw=0.8, ls=OBS_STYLE[b][1], zorder=2)
+    ax.plot(x, exceedance(e, x), color=C_MUT, lw=1.4, zorder=3)
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlim(0.05, 10)
+    ax.set_ylim(1 / e.size, 1)
+    ax.set_xticks([0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10], ["0.05", "0.1", "0.2", "0.5", "1", "2", "5", "10"])
+    ax.minorticks_off()
+    ax.set_xlabel("threshold in deg", fontsize=8)
+    ax.set_ylabel(f"share of {split} samples with |error| above threshold", fontsize=8)
+    ax.set_title("(iv) Error exceedance", fontsize=9, loc="left")
+    ax.grid(True, lw=0.4, alpha=0.6)
+    ax.set_axisbelow(True)
+
+    # (v), (vi) speed x |reference beta|
+    rmse, sse, share = error_map(e, v, ref)
+    for k, (z, title) in enumerate(((rmse, "(v) RMSE in deg"),
+                                    (sse, "(vi) Squared error share (sample share)"))):
+        a = fig.add_axes((0.42 + 0.295 * k, 0.13, 0.28, 0.67))
+        top = np.nanmax(z, initial=1e-12)
+        a.imshow(z, cmap=CMAP, origin="lower", aspect="auto", vmin=0, vmax=1.05 * top)
+        for i, j in np.argwhere(np.isfinite(z)):
+            a.text(j, i, f"{z[i, j]:.2f}" if k == 0 else f"{z[i, j]:.1%}\n({share[i, j]:.1%})", ha="center", va="center",
+                   fontsize=7, color="w" if z[i, j] > 0.6 * top else "k")
+        a.set_xticks(range(z.shape[1]), _labels(SPEED_BINS[1:]))
+        a.set_yticks(range(z.shape[0]), _labels(BETA_BINS) if k == 0 else [])
+        a.set_xlabel("v_x in km/h", fontsize=8)
+        a.set_title(title, fontsize=9, loc="left")
+        if k == 0:
+            a.set_ylabel("|reference beta| in deg", fontsize=8)
+        ax.tick_params(labelsize=7)
+        a.tick_params(labelsize=7, length=0)
+
+    fig.suptitle(f"{name}: where the error comes from, {split} split, v_x ≥ {GATE_KMH:g} km/h "
+                 f"(cells with fewer than {CELL_MIN_N} samples are blank)", fontsize=10, x=0.065, ha="left", y=0.985)
+    h = [mlines.Line2D([], [], color=C_MUT, lw=1.4, label=f"{name} (under test)")]
+    if nets:
+        h.append(mpatches.Patch(color=C_BASE, label=f"shipped networks ({len(nets)}, range)"))
+    h += [mlines.Line2D([], [], color=C_OBS, lw=0.8, ls=OBS_STYLE[b][1], label=d["label"]) for b, d in obs.items()]
+    fig.legend(handles=h, loc="upper left", bbox_to_anchor=(0.06, 0.94), ncol=len(h), fontsize=7.5, frameon=False)
+    return fig
+
+
+def _draw(name: str, per_rec: dict, base: dict, res: dict, split_dir: str | Path) -> Figure:
+    split = _split_name(split_dir)
+    nets, obs = _families(base)
+    labels = _labels(SPEED_BINS)
     share = [b["share"] for b in res["speed_bins"]]
     xb = np.arange(len(labels))
 
-    fig = plt.figure(figsize=(10.0, 6.6))
+    fig = Figure(figsize=(10.0, 6.6))
     top = fig.add_gridspec(2, 2, height_ratios=[1, 0.36], width_ratios=[1, 1.35], hspace=0.12, wspace=0.22,
                            left=0.06, right=0.99, bottom=0.53, top=0.865)
     bot = fig.add_gridspec(2, 1, height_ratios=[1, 0.36], hspace=0.12, left=0.075, right=0.99, bottom=0.075, top=0.405)
@@ -159,7 +271,7 @@ def _draw(name: str, per_rec: dict, base: dict, res: dict, out: Path, split_dir:
     ax.set_yscale("log")
     ax.set_xticks(xb, [f"{lab}\n{s:.0%}" for lab, s in zip(labels, share)], fontsize=7)
     ax.set_xlim(-0.5, len(labels) - 0.5)
-    ax.set_xlabel("v_x in km/h (share of test samples)", fontsize=8)
+    ax.set_xlabel(f"v_x in km/h (share of {split} samples)", fontsize=8)
     ax.set_ylabel("error in deg", fontsize=8)
     ax.set_title("(i) Per speed range: bar MAE, tick P95, dot max", fontsize=9, loc="left")
     ax.tick_params(labelsize=7)
@@ -200,13 +312,14 @@ def _draw(name: str, per_rec: dict, base: dict, res: dict, out: Path, split_dir:
     if tmax is not None:
         axt.plot(tmax, 1.0, marker="v", color=C_MUT, ms=5, transform=axt.get_xaxis_transform(), clip_on=False, zorder=5)
     axt.set_yscale("log")
+    axt.yaxis.set_minor_formatter(NullFormatter())
     axt.set_ylabel("RMS error\nin deg", fontsize=8)
     axt.tick_params(labelbottom=False, labelsize=7)
     axt.set_title(f"(iii) Over time ({WIN_S:.0f} s rolling RMS, ▼ = max error)", fontsize=9, loc="left")
     axv.axhline(GATE_KMH, color="0.4", lw=0.5, ls=":")
     axv.set_ylim(0, None)
     axv.set_ylabel("v_x in\nkm/h", fontsize=8)
-    axv.set_xlabel("test timeline in min", fontsize=8)
+    axv.set_xlabel(f"{split} timeline in min", fontsize=8)
     axv.set_xlim(0, bounds[-1][2])
     axv.tick_params(labelsize=7)
     for a in (axt, axv):
@@ -227,8 +340,4 @@ def _draw(name: str, per_rec: dict, base: dict, res: dict, out: Path, split_dir:
     h.append(mpatches.Patch(color=SHADE, label=f"gated out (v_x < {GATE_KMH:g} km/h)"))
     fig.legend(handles=h, loc="upper left", bbox_to_anchor=(0.055, 0.962), ncol=len(h), fontsize=7.5, frameon=False)
 
-    paths = {"report_pdf": str(out / "report.pdf"), "report_png": str(out / "report.png")}
-    fig.savefig(paths["report_pdf"])
-    fig.savefig(paths["report_png"], dpi=200)
-    plt.close(fig)
-    return paths
+    return fig

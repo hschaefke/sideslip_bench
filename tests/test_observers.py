@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import sideslip_bench as ssb  # noqa: E402
@@ -30,7 +31,7 @@ def test_pso_toy():
     assert np.array_equal(again[0], x)  # a seed fixes the run
 
 
-def test_cost_is_benchmark_metric():
+def test_cost_is_benchmark_metric(real_data):
     """The batched PSO cost equals metrics.score's RMSE_g5 of observers.estimate on the training split."""
     train = pso.split_arrays("train")
     for name in observers.OBSERVERS:
@@ -41,9 +42,9 @@ def test_cost_is_benchmark_metric():
         assert abs(c - ref) < 1e-8, (name, c, ref)
 
 
-def test_shipped_observers():
+def test_shipped_observers(real_data):
     manifest = json.loads((BASELINE_DIR / "manifest.json").read_text())["methods"]
-    test_dir = ssb.data.prepare(splits=("test",)) / "test"
+    test_dir = real_data / "test"
     for name in observers.OBSERVERS:
         preds = run_estimator(ssb.load_baseline(name), test_dir)
         ref = read_preds(BASELINE_DIR / name)
@@ -53,7 +54,4 @@ def test_shipped_observers():
 
 
 if __name__ == "__main__":
-    test_pso_toy()
-    test_cost_is_benchmark_metric()
-    test_shipped_observers()
-    print("ok")
+    raise SystemExit(pytest.main([__file__, "-q", "-rs"]))

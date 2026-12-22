@@ -5,10 +5,13 @@ mirror-symmetric networks reproduce their recorded scores (needs the test split)
     uv run --extra train python tests/test_baselines.py
 """
 import json
+import shutil
 import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import sideslip_bench as ssb  # noqa: E402
@@ -21,20 +24,10 @@ from sideslip_bench.metrics import read_preds, score  # noqa: E402
 TOL, TOL_RMSE = 5e-3, 1e-5
 
 
-def _torch():
-    try:
-        import torch
-        return torch
-    except ImportError:
-        print("skip: torch not installed (uv sync --extra train)")
-        return None
-
-
-def test_networks():
-    if _torch() is None:
-        return
+def test_networks(real_data):
+    pytest.importorskip("torch", reason="uv sync --extra train")
     manifest = json.loads((BASELINE_DIR / "manifest.json").read_text())["methods"]
-    test_dir = ssb.data.prepare(splits=("test",)) / "test"
+    test_dir = real_data / "test"
     for name in ssb.baselines.NETWORKS:
         preds = run_estimator(ssb.load_baseline(name), test_dir)
         ref = read_preds(BASELINE_DIR / name)
@@ -49,11 +42,19 @@ def test_networks():
         pass
 
 
+def test_load_run(tmp_path):
+    """A run folder of scripts/train.py is an estimator like the shipped networks."""
+    pytest.importorskip("torch", reason="uv sync --extra train")
+    root, rng = ssb.baselines.ROOT, np.random.default_rng(0)
+    shutil.copy(root / "configs" / "gru.json", tmp_path / "config.json")
+    shutil.copy(root / "weights" / "gru.pt", tmp_path / "model.pt")
+    rec = pd.DataFrame({c: rng.normal(size=300) for c in INPUT_SETS[1]})
+    assert np.array_equal(ssb.load_run(tmp_path)(rec), ssb.load_baseline("gru")(rec))
+
+
 def test_sym_wrap():
     """beta(mirrored manoeuvre) = -beta exactly, for every architecture."""
-    torch = _torch()
-    if torch is None:
-        return
+    torch = pytest.importorskip("torch", reason="uv sync --extra train")
     from sideslip_bench.learner import build_model
     from sideslip_bench.models import SignAntisymmetricWrapper
     u = INPUT_SETS[1]
@@ -70,12 +71,12 @@ def test_sym_wrap():
             assert torch.allclose(m(xm), -m(x), atol=1e-6), name
 
 
-def test_symmetric_preds():
+def test_symmetric_preds(real_data):
     """Shipped seed = lowest validation RMSE_g5, and the bundled predictions give the recorded test score."""
     sym = ssb.baselines.ROOT / "results" / "symmetric_preds"
     man = json.loads((sym / "manifest.json").read_text())["methods"]
     rows = json.loads((ssb.baselines.ROOT / "results" / "reference_rows_symmetric.json").read_text())["rows"]
-    test_dir = ssb.data.prepare(splits=("test",)) / "test"
+    test_dir = real_data / "test"
     for name in ssb.baselines.NETWORKS:
         seeds = rows[name]["seeds"]
         best = min(seeds, key=lambda s: seeds[s]["valid"]["RMSE_g5"])
@@ -85,7 +86,4 @@ def test_symmetric_preds():
 
 
 if __name__ == "__main__":
-    test_networks()
-    test_sym_wrap()
-    test_symmetric_preds()
-    print("ok")
+    raise SystemExit(pytest.main([__file__, "-q", "-rs"]))

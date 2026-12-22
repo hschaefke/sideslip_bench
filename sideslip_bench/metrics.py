@@ -39,6 +39,8 @@ def errors(preds: dict[str, np.ndarray], split_dir: str | Path,
         p = np.asarray(preds[f.name], dtype=np.float32).reshape(-1)
         if p.shape != t.shape:
             raise ValueError(f"{f.name}: {p.size} predictions for {t.size} samples")
+        if not np.isfinite(p).all():
+            raise ValueError(f"{f.name}: {np.count_nonzero(~np.isfinite(p))} non-finite predictions")
         out[f.name] = ((p - t)[skip_n:], v[skip_n:])
     return out
 

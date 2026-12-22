@@ -8,6 +8,7 @@ from pathlib import Path
 
 import h5py
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sideslip_bench.metrics import read_preds, score, write_preds  # noqa: E402
@@ -31,8 +32,10 @@ def test_score():
         assert m["MAE_g5"] == m["RMSE_g5"] == m["MaxE_g5"] == m["P95_g5"] == 1.0
         write_preds(preds, d / "preds")
         assert score(read_preds(d / "preds"), d) == m
+        preds["A.h5"][25] = np.nan
+        with pytest.raises(ValueError, match="A.h5: 1 non-finite"):
+            score(preds, d)
 
 
 if __name__ == "__main__":
-    test_score()
-    print("ok")
+    raise SystemExit(pytest.main([__file__, "-q", "-rs"]))
