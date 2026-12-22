@@ -22,6 +22,10 @@ uv sync --extra tune     # + Ray Tune: hyperparameter search for the networks
 uv run pytest            # self-checks (pytest is a dev dependency, installed by uv sync)
 ```
 
+`uv sync` installs exactly what you name and removes the rest, so combine extras in one call, e.g.
+`uv sync --extra train --extra anim`. Self-checks that need the data or PyTorch are reported as
+skipped when those are missing.
+
 Python 3.11 to 3.13. `.python-version` makes uv use 3.13. The `train` and `tune` extras do not
 build on 3.14, because a transitive dependency of tsfast ships only a source package that fails
 there; the core install also runs on 3.14. A single self-check runs with
@@ -44,6 +48,12 @@ checks the result against the frozen split in
 per-column statistics). Later calls only read the HDF5 files. `ssb.evaluate` does the same on
 first use.
 
+**Time gaps.** The recordings are not free of gaps: `time` jumps by more than one 0.02 s step at 17
+places in recording 5 of the training split (the longest gap is 11.2 s), at 27 places in recording 5 of
+the validation split (up to 0.56 s) and at 2 places in recording 6 of the test split (up to 0.46 s).
+The benchmark treats every recording as one sequence of 50 Hz samples and ignores the gaps, for all
+comparison methods alike. A gap does not reset an estimator.
+
 Each table holds the nine CAN channels an estimator may use (input set `u=1`), the Correvit target
 `sideslip_angle_COR_deg`, the ADMA reference `sideslip_angle_ADMA_deg` and `time`.
 `ssb.load(split, columns=None)` returns all 78 channels. From the command line:
@@ -56,26 +66,38 @@ uv run python scripts/make_split_manifest.py --check   # verify only
 ## Evaluation
 
 `ssb.evaluate(method, name=...)` scores an estimator on the test split, compares it with the
-shipped comparison methods and writes the standard report to `reports/<name>/` (`report.pdf`,
-`report.png`, `metrics.json`, `row.md`, `row.tex`). `method` is one of:
+shipped comparison methods and writes the standard report to `reports/<name>/` (`report.pdf` with two
+pages, the same pages as `report.png` and `report_errors.png`, `metrics.json`, `row.md`, `row.tex`).
+`method` is one of:
 
 - a callable `f(rec) -> beta`: `rec` is a `pandas.DataFrame` of the CAN channels of input set
   `inputs` (default 1) at 50 Hz; it returns beta in deg for every sample, causal from the first;
 - a dict `{recording file name: array}`;
 - a folder of prediction files (below).
 
+**While developing, score on the validation split:** `ssb.evaluate(method, name=..., split="valid")`.
+It has no bundled comparison methods and no rank, and writes to `reports/<name>_valid/`. The test
+split is for the final result, never for a search loop.
+
+**Checks.** Predictions that are NaN or infinite, or have the wrong length, are an error. For a callable, the
+start of the last recording is computed a second time without the rest of the recording. If the values
+differ, the estimator looks ahead or keeps state between calls, and `ssb.evaluate` warns. Prediction
+files cannot be checked this way.
+
 `rep["rank"]` is the estimator's place by gated RMSE among the seven shipped comparison models.
 Their test predictions are bundled in [`results/baseline_preds/`](../results/baseline_preds/);
-`manifest.json` there holds their scores.
+`manifest.json` there holds their scores. `rep["baselines"][<method>]["RMSE_g5_seed_median"]` is the
+method's median over all seeds.
 
 The same from the command line:
 
 ```bash
 uv run python scripts/evaluate.py --preds my_estimator/test --name my_ukf   # score prediction files, write the report
 uv run python scripts/evaluate.py --preds my_estimator/test                 # metrics only
+uv run python scripts/evaluate.py --preds my_estimator/valid --split valid  # validation split
 ```
 
-`--preds` expects one HDF5 file per test recording, named like the recording
+`--preds` expects one HDF5 file per recording of the split, named like the recording
 (`ReVSTED_recording_6.h5`, `ReVSTED_recording_7.h5`), each holding one 1-D dataset: beta in deg
 for every sample of the recording.
 
@@ -85,12 +107,17 @@ The report shows:
   to the median and range of the five shipped networks and the MAE of the two observers;
 - (ii) beta against the reference in the 60 s test window at v_x ≥ 10 km/h with the most corners
   (chosen from the inputs only, so it is the same window for every estimator);
-- (iii) the 30 s rolling RMS error over the test timeline.
+- (iii) the 30 s rolling RMS error over the test timeline;
+- (iv) on page 2, the share of samples whose absolute error exceeds a threshold;
+- (v) the RMSE per range of speed and absolute reference beta;
+- (vi) how much each of these ranges adds to the total squared error, with its share of the samples.
 
 Panels (i) and (ii) are the paper's Fig. 2. Example, the GRU with built-in mirror symmetry,
 `ssb.evaluate("results/symmetric_preds/gru", name="gru_sym")`:
 
 ![Standard report of the GRU with built-in mirror symmetry](report_gru_sym.png)
+
+![Second page: error exceedance, and the error over speed and sideslip angle](report_gru_sym_errors.png)
 
 ## Protocol
 
@@ -116,6 +143,7 @@ gru = ssb.load_baseline("gru")      # tdnn tcn rnn gru lstm: bundled weights (ne
 kf = ssb.load_baseline("kf")        # kf ekf: tuned observers (core install)
 beta = kf(ssb.load("test")["ReVSTED_recording_7.h5"])
 ssb.evaluate(gru, name="gru")       # reproduces the bundled row
+mine = ssb.load_run("runs/gru/s0")  # a network you trained with scripts/train.py (needs --extra train)
 ```
 
 ```bash
@@ -190,6 +218,10 @@ uv run python scripts/train.py configs/gru.json --seeds 0 1 2 --set sym_wrap=1 -
 uv run python scripts/evaluate.py --run runs/gru/s0         # rebuild a trained model and score it
 ```
 
+`metrics.json` of a run holds its test scores (`metrics`) and its validation scores (`valid`); choose
+a seed by the latter. More seeds of the same config can be added later with `--seeds`; `summary.json`
+then covers all of them. Existing runs are never overwritten.
+
 Training uses windows of 400 samples (8 s) with stride 1 from the training recordings, 600 random
 batches of 32 per epoch and a flat-then-cosine learning rate. Inputs are standardised with mean
 and std estimated from 10 random training batches (tsfast default; the statistics are stored in
@@ -205,10 +237,11 @@ median.
 Core install:
 
 ```bash
-uv run python scripts/tune_observer.py kf --seeds 0 1 2   # results/observer_tuning/kf_s<seed>.json; 2-5 min per seed on a 15-thread CPU
+uv run python scripts/tune_observer.py kf --seeds 0 1 2   # runs/observer_tuning/kf_s<seed>.json; 2-5 min per seed on a 15-thread CPU
 ```
 
-Particle swarm optimisation on the training split ([`sideslip_bench/pso.py`](../sideslip_bench/pso.py)):
+The records of the shipped observers are in `results/observer_tuning/`. Particle swarm optimisation on
+the training split ([`sideslip_bench/pso.py`](../sideslip_bench/pso.py)):
 
 - **Cost:** the benchmark metric itself, gated RMSE over the training recordings, each run from
   its first sample, warm-up 20.
@@ -224,7 +257,7 @@ validation split to within 0.005 deg.
 ## Animation
 
 `scripts/animate.py` renders the bird's-eye GIF of the README for any prediction folder in the
-bundle format (`--preds`, `--label`). By default it shows the shipped GRU with built-in mirror
+bundle format (`--preds`, `--label`) and writes `runs/birdseye.gif` (`--out`). By default it shows the shipped GRU with built-in mirror
 symmetry in the window of the paper's Fig. 2 (test recording 7, 8 s of the 60 s window, real time).
 The car is drawn from a small `Vehicle` config: the Smart Fortwo 453 of ReV-StED, or a generic car
 of about VW Golf size (`--vehicle generic`). The sideslip angles and the road-wheel angle of
@@ -253,12 +286,13 @@ sideslip_bench/
   inputs.py               input sets, target, evaluation constants
   observers.py            linear KF and EKF (numba)
   pso.py                  PSO tuning of the observers
-  baselines.py            comparison methods as estimators: ssb.load_baseline
+  baselines.py            comparison methods and own training runs as estimators: ssb.load_baseline, ssb.load_run
   learner.py              data loaders and model dispatch (tsfast Learner); predict(), load_model()
   models.py               TDNN, TCN, mirror-symmetry wrapper (RNN/GRU/LSTM come from tsfast)
   metrics.py              benchmark metrics, prediction file I/O
   evaluation.py           one-call evaluation against the shipped comparison models: ssb.evaluate
-  report.py               standard report figure
+  report.py               standard report, two pages
+  cli.py                  entry point of the scripts that start tsfast or Ray
 scripts/
   preprocess_data.py      download, split and verify ReV-StED
   make_split_manifest.py  freeze (maintainer) or check the split
@@ -276,4 +310,5 @@ results/
   symmetric_preds/        test predictions of the mirror-symmetric networks + manifest.json
   reference_rows_symmetric.json  their validation and test scores of every seed
 tests/                    self-checks (uv run pytest, or uv run python tests/<file>.py)
+.github/workflows/        runs the self-checks on every push
 ```

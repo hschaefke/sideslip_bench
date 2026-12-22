@@ -27,6 +27,8 @@ uv sync --extra train    # + PyTorch and tsfast, to run and train the networks
 uv sync --extra anim     # + contextily, for the map behind the animation
 ```
 
+`uv sync` removes extras you do not name, so ask for several at once: `uv sync --extra train --extra anim`.
+
 Python 3.11 to 3.13. Run everything from the root of the clone: configs, weights and predictions
 are files in it.
 
@@ -42,7 +44,9 @@ train = ssb.load("train")   # {recording: DataFrame} at 50 Hz; downloads ReV-StE
 def my_estimator(rec):      # rec: the nine CAN channels of one test recording
     return 0.0 * rec["speedo_obd"].to_numpy()   # beta in deg for every sample, causal
 
-rep = ssb.evaluate(my_estimator, name="zero")   # report, metrics and table row in reports/zero/
+ssb.evaluate(my_estimator, name="zero", split="valid")   # while developing: the validation split
+
+rep = ssb.evaluate(my_estimator, name="zero")   # final result, test split: reports/zero/
 print(rep["metrics"]["RMSE_g5"], rep["rank"])   # RMSE in deg, place among the shipped methods
 
 gru = ssb.load_baseline("gru")  # shipped methods are estimators too (networks: --extra train)
@@ -60,24 +64,28 @@ Made with `ssb.evaluate("results/symmetric_preds/gru", name="gru_sym")`.
 
 ![Standard report of the GRU with built-in mirror symmetry](docs/report_gru_sym.png)
 
+![Second page: error exceedance, and the error over speed and sideslip angle](docs/report_gru_sym_errors.png)
+
 </details>
 
 ## Results
 
 Test split, v_x ≥ 5 km/h, errors in deg. Each method ships as one model: the training seed with
-the lowest validation RMSE. The paper reports the median over all seeds, so its numbers differ
-([why](docs/DETAILS.md#comparison-methods)). Test predictions of the networks with built-in
+the lowest validation RMSE. The last column is the median RMSE over all seeds (ten per network, three
+per observer), the number the paper reports ([why both](docs/DETAILS.md#comparison-methods)). β = 0 is
+the estimator that always answers zero, a yardstick outside the ranking. Test predictions of the networks with built-in
 mirror symmetry are bundled too ([more](docs/DETAILS.md#networks-with-built-in-mirror-symmetry)).
 
-| method | RMSE | MAE | P95 | MaxE |
-|---|---|---|---|---|
-| TCN | 0.268 | 0.200 | 0.529 | 2.34 |
-| RNN | 0.273 | 0.199 | 0.523 | 3.59 |
-| GRU | 0.274 | 0.200 | 0.533 | 4.07 |
-| TDNN | 0.278 | 0.207 | 0.543 | 2.46 |
-| LSTM | 0.301 | 0.202 | 0.527 | 7.56 |
-| EKF | 0.355 | 0.258 | 0.661 | 5.49 |
-| linear KF | 0.370 | 0.251 | 0.650 | 4.69 |
+| method | RMSE | MAE | P95 | MaxE | RMSE, median over seeds |
+|---|---|---|---|---|---|
+| TCN | 0.268 | 0.200 | 0.529 | 2.34 | 0.270 |
+| RNN | 0.273 | 0.199 | 0.523 | 3.59 | 0.276 |
+| GRU | 0.274 | 0.200 | 0.533 | 4.07 | 0.271 |
+| TDNN | 0.278 | 0.207 | 0.543 | 2.46 | 0.278 |
+| LSTM | 0.301 | 0.202 | 0.527 | 7.56 | 0.273 |
+| EKF | 0.355 | 0.258 | 0.661 | 5.49 | 0.361 |
+| linear KF | 0.370 | 0.251 | 0.650 | 4.69 | 0.370 |
+| β = 0 | 2.788 | 1.592 | 6.806 | 14.63 | – |
 
 ## Rules
 
