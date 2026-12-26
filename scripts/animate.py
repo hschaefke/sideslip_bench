@@ -93,13 +93,13 @@ class Vehicle:
         return (np.asarray(delta_sw) - self.steer_offset) / self.steer_ratio
 
 
-# ReV-StED's car. Specs: length, width, wheelbase, tracks, tyres (165/65 R15 front, 185/60 R15 rear;
-# the width drawn is their mean). lf, the identified steering ratio and the steering-wheel zero
-# (estimated on the training split) are the observers' values. Assumed: the front overhang.
-SMART_FORTWO_453 = Vehicle(length=2.695, width=1.663, wheelbase=1.873, track_front=1.469, track_rear=1.430,
+# ReV-StED's car, a second-generation Smart Fortwo (451). Specs: length, width, wheelbase, tracks, tyres
+# (155/60 R15 front, 175/55 R15 rear; the width drawn is their mean). lf, the identified steering ratio and
+# the steering-wheel zero (estimated on the training split) are the observers' values. Assumed: the front overhang.
+SMART_FORTWO_451 = Vehicle(length=2.695, width=1.559, wheelbase=1.867, track_front=1.283, track_rear=1.385,
                            lf=FIXED["lf"], front_overhang=0.436, steer_ratio=FIXED["r_s"],
-                           steer_offset=FIXED["delta_sw_offset_rad"], tyre_diameter=0.60, tyre_width=0.175)
-VEHICLES = {"smart": SMART_FORTWO_453, "generic": Vehicle()}
+                           steer_offset=FIXED["delta_sw_offset_rad"], tyre_diameter=0.57, tyre_width=0.165)
+VEHICLES = {"smart": SMART_FORTWO_451, "generic": Vehicle()}
 
 
 def _se(v, n):  # superellipse power that keeps the sign
@@ -475,7 +475,7 @@ def main(argv=None) -> None:
     ap.add_argument("--start", type=float, default=32.0, help="first frame, in s after the window start (32)")
     ap.add_argument("--duration", type=float, default=8.0, help="length in s (8)")
     ap.add_argument("--vehicle", choices=VEHICLES, default="smart",
-                    help="car drawn: the Smart Fortwo 453 of ReV-StED, or generic (about a VW Golf)")
+                    help="car drawn: the Smart Fortwo 451 of ReV-StED, or generic (about a VW Golf)")
     ap.add_argument("--no-map", action="store_true", help="plain background, no OpenStreetMap")
     ap.add_argument("--tile-cache", type=Path, default=ROOT / "data/osm_tiles", help="map tile cache (data/osm_tiles)")
     ap.add_argument("--user-agent", default=USER_AGENT, help=f"User-Agent of the tile requests ({USER_AGENT})")

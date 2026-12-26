@@ -259,7 +259,7 @@ validation split to within 0.005 deg.
 `scripts/animate.py` renders the bird's-eye GIF of the README for any prediction folder in the
 bundle format (`--preds`, `--label`) and writes `runs/birdseye.gif` (`--out`). By default it shows the shipped GRU with built-in mirror
 symmetry in the window of the paper's Fig. 2 (test recording 7, 8 s of the 60 s window, real time).
-The car is drawn from a small `Vehicle` config: the Smart Fortwo 453 of ReV-StED, or a generic car
+The car is drawn from a small `Vehicle` config: the Smart Fortwo 451 of ReV-StED, or a generic car
 of about VW Golf size (`--vehicle generic`). The sideslip angles and the road-wheel angle of
 the front tyres are drawn to scale, under a world-fixed 2 m grid. The script
 asserts the INS conventions on load (heading = `ins_yaw` + 90°, beta positive left, INS point

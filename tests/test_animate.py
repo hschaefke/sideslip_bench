@@ -23,7 +23,7 @@ def test_scene():
     t = np.arange(n) / animate.FS
     D = {"x": 5.0 * t, "y": np.sin(t), "psi": 0.2 * np.sin(t), "v": np.full(n, 8.0), "steer": 2.0 * np.sin(t),
          "ref": 3.0 * np.sin(t), "est": 2.8 * np.sin(t)}
-    veh = animate.SMART_FORTWO_453
+    veh = animate.SMART_FORTWO_451
     sc = animate.Scene(D, veh, "test", (-4.0, 4.0))
     for i in (0, 80, 199):
         sc.update(i)
